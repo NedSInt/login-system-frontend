@@ -1,0 +1,177 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Processando autorização - SecureAuth</title>
+    <link rel="stylesheet" href="styles.css">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css">
+    <style>
+        .callback-container {
+            text-align: center;
+            padding: 60px 40px;
+        }
+        
+        .callback-spinner {
+            width: 60px;
+            height: 60px;
+            border: 4px solid #e1e5e9;
+            border-top: 4px solid #667eea;
+            border-radius: 50%;
+            animation: spin 1s linear infinite;
+            margin: 0 auto 30px;
+        }
+        
+        .callback-message {
+            font-size: 18px;
+            color: #333;
+            margin-bottom: 10px;
+            font-weight: 500;
+        }
+        
+        .callback-subtitle {
+            color: #666;
+            font-size: 14px;
+        }
+        
+        .callback-error {
+            color: #ff4757;
+            margin-top: 20px;
+        }
+        
+        .callback-success {
+            color: #2ed573;
+            margin-top: 20px;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <div class="auth-container">
+            <div class="callback-container">
+                <div class="callback-spinner" id="callbackSpinner"></div>
+                <h2 class="callback-message" id="callbackMessage">Processando autorização...</h2>
+                <p class="callback-subtitle" id="callbackSubtitle">Aguarde enquanto processamos sua solicitação</p>
+                <div id="callbackStatus"></div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // Configurações do OAuth
+        const OAUTH_CONFIG = {
+            baseUrl: 'http://localhost:3000', // Ajuste para a URL do seu backend
+            clientId: null,
+            clientSecret: null,
+            redirectUri: window.location.origin + '/callback.html'
+        };
+
+        // Carregar configurações salvas
+        const savedConfig = localStorage.getItem('oauthConfig');
+        if (savedConfig) {
+            const config = JSON.parse(savedConfig);
+            OAUTH_CONFIG.clientId = config.clientId;
+            OAUTH_CONFIG.clientSecret = config.clientSecret;
+        }
+
+        // Processar callback OAuth
+        async function processOAuthCallback() {
+            const urlParams = new URLSearchParams(window.location.search);
+            const code = urlParams.get('code');
+            const state = urlParams.get('state');
+            const error = urlParams.get('error');
+            
+            const messageElement = document.getElementById('callbackMessage');
+            const subtitleElement = document.getElementById('callbackSubtitle');
+            const statusElement = document.getElementById('callbackStatus');
+            const spinnerElement = document.getElementById('callbackSpinner');
+            
+            if (error) {
+                messageElement.textContent = 'Erro na autorização';
+                subtitleElement.textContent = `Erro: ${error}`;
+                statusElement.innerHTML = '<div class="callback-error">Falha na autorização OAuth</div>';
+                spinnerElement.style.display = 'none';
+                return;
+            }
+            
+            if (!code || !state) {
+                messageElement.textContent = 'Parâmetros inválidos';
+                subtitleElement.textContent = 'Código de autorização ou state não encontrado';
+                statusElement.innerHTML = '<div class="callback-error">Parâmetros OAuth inválidos</div>';
+                spinnerElement.style.display = 'none';
+                return;
+            }
+            
+            // Verificar state
+            const savedState = sessionStorage.getItem('oauth_state');
+            if (state !== savedState) {
+                messageElement.textContent = 'State inválido';
+                subtitleElement.textContent = 'O state não corresponde ao esperado';
+                statusElement.innerHTML = '<div class="callback-error">State inválido</div>';
+                spinnerElement.style.display = 'none';
+                return;
+            }
+            
+            try {
+                messageElement.textContent = 'Obtendo tokens de acesso...';
+                subtitleElement.textContent = 'Trocando código de autorização por tokens';
+                
+                // Trocar código por token
+                const tokenResponse = await fetch(`${OAUTH_CONFIG.baseUrl}/oauth/token`, {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/x-www-form-urlencoded'
+                    },
+                    body: new URLSearchParams({
+                        grant_type: 'authorization_code',
+                        code: code,
+                        client_id: OAUTH_CONFIG.clientId,
+                        client_secret: OAUTH_CONFIG.clientSecret,
+                        redirect_uri: OAUTH_CONFIG.redirectUri
+                    })
+                });
+                
+                if (tokenResponse.ok) {
+                    const tokens = await tokenResponse.json();
+                    
+                    // Salvar tokens
+                    localStorage.setItem('accessToken', tokens.access_token);
+                    localStorage.setItem('refreshToken', tokens.refresh_token);
+                    
+                    messageElement.textContent = 'Autorização concluída!';
+                    subtitleElement.textContent = 'Redirecionando para a aplicação...';
+                    statusElement.innerHTML = '<div class="callback-success">Login realizado com sucesso</div>';
+                    
+                    // Limpar dados da sessão
+                    sessionStorage.removeItem('oauth_state');
+                    sessionStorage.removeItem('oauth_mode');
+                    
+                    // Redirecionar para o dashboard após 2 segundos
+                    setTimeout(() => {
+                        window.location.href = '/dashboard.html';
+                    }, 2000);
+                    
+                } else {
+                    const errorData = await tokenResponse.json();
+                    throw new Error(errorData.message || 'Falha ao obter tokens');
+                }
+            } catch (error) {
+                console.error('Erro no callback OAuth:', error);
+                messageElement.textContent = 'Erro ao processar autorização';
+                subtitleElement.textContent = error.message || 'Erro desconhecido';
+                statusElement.innerHTML = '<div class="callback-error">Falha ao processar autorização</div>';
+                spinnerElement.style.display = 'none';
+                
+                // Redirecionar para a página principal após 5 segundos
+                setTimeout(() => {
+                    window.location.href = '/';
+                }, 5000);
+            }
+        }
+
+        // Processar callback quando a página carregar
+        document.addEventListener('DOMContentLoaded', processOAuthCallback);
+    </script>
+</body>
+</html> 
